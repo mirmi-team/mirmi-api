@@ -204,7 +204,7 @@ describe('Users (e2e)', () => {
         .set(authHeader(studentToken));
 
       expect(res.status).toBe(200);
-      expect(res.body.profile_image).toBeNull();
+      expect((res.body as { profile_image: null }).profile_image).toBeNull();
       expect(removeMock).not.toHaveBeenCalled();
     });
 

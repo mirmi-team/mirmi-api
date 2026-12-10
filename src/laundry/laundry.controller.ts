@@ -97,7 +97,7 @@ export class LaundryController {
   @ApiResponse({
     status: 409,
     description:
-      '종료 시간이 시작 시간보다 이르거나, 해당 시간에 이미 예약이 존재함',
+      '종료 시간이 시작 시간보다 이르거나, 해당 시간에 이미 예약이 존재함, 또는 고장 난 세탁기(BROKEN)',
   })
   @Post('requests')
   createReservation(
