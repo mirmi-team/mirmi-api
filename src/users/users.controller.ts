@@ -102,7 +102,7 @@ export class UsersController {
   @ApiResponse({ status: 500, description: '스토리지 삭제 실패' })
   @Delete('me/profile-image')
   @UseGuards(JwtAuthGuard)
-  deleteProfileImage(@GetUser() user) {
+  deleteProfileImage(@GetUser() user: { id: number }) {
     return this.usersService.deleteProfileImage(user.id);
   }
 
