@@ -11,6 +11,7 @@ import {
   login,
 } from './utils/e2e-setup';
 import { User } from '../src/users/entities/user.entity';
+import { SupabaseService } from '../src/common/supabase/supabase.service';
 
 describe('Users (e2e)', () => {
   let app: INestApplication<App>;
@@ -148,6 +149,95 @@ describe('Users (e2e)', () => {
         message: '프로필 사진이 변경되었습니다.',
         profile_image: expect.any(String),
       });
+    });
+  });
+
+  describe('DELETE /users/me/profile-image', () => {
+    const imageUrl =
+      'https://example.supabase.co/storage/v1/object/public/profile-image/id_1.png?v=1';
+    let removeMock: jest.Mock;
+    let fromSpy: jest.SpyInstance;
+
+    beforeEach(() => {
+      // 실제 Supabase Storage를 호출하지 않도록 mock
+      removeMock = jest.fn().mockResolvedValue({ data: [], error: null });
+      const supabase = app.get(SupabaseService);
+      fromSpy = jest
+        .spyOn(supabase.client.storage, 'from')
+        .mockReturnValue({ remove: removeMock } as never);
+    });
+
+    afterEach(() => {
+      fromSpy.mockRestore();
+    });
+
+    it('토큰 없이 요청하면 401을 반환한다', async () => {
+      const res = await request(app.getHttpServer()).delete(
+        '/users/me/profile-image',
+      );
+      expect(res.status).toBe(401);
+    });
+
+    it('사진이 있으면 스토리지 오브젝트를 삭제하고 null로 저장한다', async () => {
+      await userRepository.update(studentUserId, { profile_image: imageUrl });
+
+      const res = await request(app.getHttpServer())
+        .delete('/users/me/profile-image')
+        .set(authHeader(studentToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        message: '프로필 사진이 삭제되었습니다.',
+        profile_image: null,
+      });
+      expect(fromSpy).toHaveBeenCalledWith('profile-image');
+      expect(removeMock).toHaveBeenCalledWith(['id_1.png']);
+      const user = await userRepository.findOneByOrFail({ id: studentUserId });
+      expect(user.profile_image).toBeNull();
+    });
+
+    it('이미 null이면 스토리지 호출 없이 200을 반환한다', async () => {
+      await userRepository.update(studentUserId, { profile_image: null });
+
+      const res = await request(app.getHttpServer())
+        .delete('/users/me/profile-image')
+        .set(authHeader(studentToken));
+
+      expect(res.status).toBe(200);
+      expect(res.body.profile_image).toBeNull();
+      expect(removeMock).not.toHaveBeenCalled();
+    });
+
+    it('스토리지 오류면 500을 반환하고 DB는 변경하지 않는다', async () => {
+      await userRepository.update(studentUserId, { profile_image: imageUrl });
+      removeMock.mockResolvedValue({
+        data: null,
+        error: { message: 'boom', statusCode: '500' },
+      });
+
+      const res = await request(app.getHttpServer())
+        .delete('/users/me/profile-image')
+        .set(authHeader(studentToken));
+
+      expect(res.status).toBe(500);
+      const user = await userRepository.findOneByOrFail({ id: studentUserId });
+      expect(user.profile_image).toBe(imageUrl);
+    });
+
+    it('스토리지에 파일이 없으면(404) 무시하고 null로 저장한다', async () => {
+      await userRepository.update(studentUserId, { profile_image: imageUrl });
+      removeMock.mockResolvedValue({
+        data: null,
+        error: { message: 'Object not found', statusCode: '404' },
+      });
+
+      const res = await request(app.getHttpServer())
+        .delete('/users/me/profile-image')
+        .set(authHeader(studentToken));
+
+      expect(res.status).toBe(200);
+      const user = await userRepository.findOneByOrFail({ id: studentUserId });
+      expect(user.profile_image).toBeNull();
     });
   });
 });

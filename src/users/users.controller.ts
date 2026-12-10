@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   ParseIntPipe,
@@ -83,6 +84,26 @@ export class UsersController {
     @UploadedFile() file: Express.Multer.File, //
   ) {
     return this.usersService.updateProfileImage(user.id, file);
+  }
+
+  @ApiOperation({ summary: '프로필 이미지 삭제' })
+  @ApiResponse({
+    status: 200,
+    description: '프로필 이미지 삭제 성공 (이미 없어도 200)',
+    schema: {
+      example: {
+        message: '프로필 사진이 삭제되었습니다.',
+        profile_image: null,
+      },
+    },
+  })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 404, description: '사용자를 찾을 수 없음' })
+  @ApiResponse({ status: 500, description: '스토리지 삭제 실패' })
+  @Delete('me/profile-image')
+  @UseGuards(JwtAuthGuard)
+  deleteProfileImage(@GetUser() user) {
+    return this.usersService.deleteProfileImage(user.id);
   }
 
   @ApiOperation({ summary: '학생 정보 수정 (관리자 전용)' })

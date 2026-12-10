@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  InternalServerErrorException,
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -100,6 +101,48 @@ export class UsersService {
       message: '프로필 사진이 변경되었습니다.',
       profile_image: user.profile_image,
     };
+  }
+
+  async deleteProfileImage(userId: number) {
+    const user = await this.userRepository.findOne({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('사용자를 찾을 수 없습니다.');
+    }
+
+    const storagePath = this.extractStoragePath(user.profile_image);
+    if (storagePath) {
+      // 스토리지 삭제 실패 시 예외가 던져지므로 DB는 건드리지 않음
+      await this.removeProfileImageObject(storagePath);
+    }
+
+    user.profile_image = null;
+    await this.userRepository.save(user);
+
+    return { message: '프로필 사진이 삭제되었습니다.', profile_image: null };
+  }
+
+  /**
+   * 스토리지 오브젝트 삭제. Supabase 의존 부분이므로
+   * Railway Storage 등으로 교체할 때 이 메서드만 바꾸면 된다.
+   * "파일 없음"은 무시하고, 그 외 오류는 InternalServerErrorException.
+   */
+  private async removeProfileImageObject(storagePath: string): Promise<void> {
+    const { error } = await this.supabaseService.client.storage
+      .from(PROFILE_IMAGE_BUCKET)
+      .remove([storagePath]);
+    if (!error) return;
+
+    const e = error as {
+      message?: string;
+      status?: number | string;
+      statusCode?: number | string;
+    };
+    const isNotFound =
+      String(e.statusCode ?? e.status) === '404' ||
+      /not.?found/i.test(e.message ?? '');
+    if (isNotFound) return;
+
+    throw new InternalServerErrorException('프로필 사진 삭제에 실패했습니다.');
   }
 
   async update(userId: number, dto: UpdateUserDto) {
