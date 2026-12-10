@@ -28,12 +28,13 @@ import { UserRole } from 'src/users/entities/user.entity';
 @ApiTags('Laundry Admin')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard)
-@Roles(UserRole.ADMIN)
 @Controller('admin/laundry')
+// RolesGuard는 핸들러의 @Roles만 읽으므로 클래스가 아니라 메서드마다 붙여야 한다
 export class LaundryAdminController {
   constructor(private readonly laundryService: LaundryService) {}
 
   // PATCH /admin/laundry/machines/:id
+  @Roles(UserRole.ADMIN)
   @Patch('machines/:id')
   updateMachineStatus(
     @Param('id', ParseIntPipe) id: number,
@@ -53,6 +54,7 @@ export class LaundryAdminController {
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 403, description: '관리자만 접근할 수 있음' })
   @ApiResponse({ status: 404, description: '해당 세탁 신청을 찾을 수 없음' })
+  @Roles(UserRole.ADMIN)
   @Delete('requests/:id')
   cancelReservation(@Param('id', ParseIntPipe) id: number) {
     return this.laundryService.cancelReservationByAdmin(id);
@@ -68,6 +70,7 @@ export class LaundryAdminController {
   @ApiResponse({ status: 400, description: 'date/floor 누락 또는 형식 오류' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   @ApiResponse({ status: 403, description: '관리자만 접근할 수 있음' })
+  @Roles(UserRole.ADMIN)
   @Get('schedule')
   getSchedule(@Query() query: AdminScheduleQueryDto) {
     return this.laundryService.getScheduleForAdmin(

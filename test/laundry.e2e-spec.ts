@@ -321,6 +321,14 @@ describe('Laundry (e2e)', () => {
       );
     });
 
+    it('STUDENT는 PATCH /admin/laundry/machines/:id도 403', async () => {
+      const res = await request(app.getHttpServer())
+        .patch(`/admin/laundry/machines/${availableMachine.id}`)
+        .set(authHeader(studentToken))
+        .send({ status: LaundryMachineStatus.BROKEN });
+      expect(res.status).toBe(403);
+    });
+
     it('기존 관리자 라우트 PATCH /admin/laundry/machines/:id가 유지된다', async () => {
       const res = await request(app.getHttpServer())
         .patch(`/admin/laundry/machines/${availableMachine.id}`)
