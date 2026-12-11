@@ -6,9 +6,12 @@ import {
   BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { In, Repository } from 'typeorm';
 import { User } from 'src/users/entities/user.entity';
-import { UpdateLaundryDto } from './dto/update-laundry.dto';
+import {
+  LaundryMachineStatus,
+  UpdateLaundryDto,
+} from './dto/update-laundry.dto';
 import { CreateLaundryDto, ReservationStatus } from './dto/create-laundry.dto';
 import { Laundry } from './entities/laundry.entity';
 import { LaundryRequest } from './entities/laundry-request.entity';
@@ -22,6 +25,13 @@ export type ScheduleSlot = {
   room_number: number | null;
   // FIXED 슬롯에 호실이 2개 배정된 경우에만 값이 있음 (그 외엔 null)
   room_number_2: number | null;
+};
+
+// 관리자용 시간표: RESERVED 슬롯에만 신청 정보가 붙는다
+export type AdminScheduleSlot = ScheduleSlot & {
+  request_id?: number;
+  user_id?: number;
+  username?: string | null;
 };
 
 const DAY_CODES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] as const;
@@ -85,6 +95,52 @@ export class LaundryService {
   // GET /laundry/schedule?date=YYYY-MM-DD&floor=5
   // 종이표와 동일한 요일별 고정 시간표 + 오픈 슬롯의 실제 예약 여부를 합쳐서 반환
   async getSchedule(floor: number, dateStr: string): Promise<ScheduleSlot[]> {
+    const rows = await this.buildSchedule(floor, dateStr);
+    return rows.map((row) => row.slot);
+  }
+
+  // GET /admin/laundry/schedule?date=YYYY-MM-DD&floor=5
+  // 학생용 시간표와 같은 응답에 RESERVED 슬롯만 request_id/user_id/username을 붙인다
+  async getScheduleForAdmin(
+    floor: number,
+    dateStr: string,
+  ): Promise<AdminScheduleSlot[]> {
+    const rows = await this.buildSchedule(floor, dateStr);
+
+    // 예약자 username은 user_id 목록으로 한 번에 조회 (N+1 방지)
+    const userIds = [
+      ...new Set(
+        rows.flatMap((row) =>
+          row.reservation ? [row.reservation.user_id] : [],
+        ),
+      ),
+    ];
+    const users =
+      userIds.length > 0
+        ? await this.userRepo.find({
+            select: { id: true, username: true },
+            where: { id: In(userIds) },
+          })
+        : [];
+    const usernameById = new Map(users.map((u) => [u.id, u.username]));
+
+    return rows.map(({ slot, reservation }) =>
+      reservation
+        ? {
+            ...slot,
+            request_id: reservation.id,
+            user_id: reservation.user_id,
+            username: usernameById.get(reservation.user_id) ?? null,
+          }
+        : slot,
+    );
+  }
+
+  // 학생용/관리자용 시간표 공통 로직. 매칭된 예약(RESERVED)은 reservation으로 함께 돌려준다.
+  private async buildSchedule(
+    floor: number,
+    dateStr: string,
+  ): Promise<{ slot: ScheduleSlot; reservation?: LaundryRequest }[]> {
     const dayCode = resolveDayCode(dateStr);
     const floorMachines = await this.getFloorMachines(floor);
     const idByMachineNo = new Map(
@@ -113,12 +169,14 @@ export class LaundryService {
     return slots.map((slot) => {
       if (slot.assigned_room != null) {
         return {
-          machine_no: slot.machine_no,
-          start_time: slot.start_time,
-          end_time: slot.end_time,
-          type: 'FIXED',
-          room_number: slot.assigned_room,
-          room_number_2: slot.assigned_room_2 ?? null,
+          slot: {
+            machine_no: slot.machine_no,
+            start_time: slot.start_time,
+            end_time: slot.end_time,
+            type: 'FIXED',
+            room_number: slot.assigned_room,
+            room_number_2: slot.assigned_room_2 ?? null,
+          },
         };
       }
 
@@ -131,12 +189,15 @@ export class LaundryService {
       );
 
       return {
-        machine_no: slot.machine_no,
-        start_time: slot.start_time,
-        end_time: slot.end_time,
-        type: matched ? 'RESERVED' : 'OPEN',
-        room_number: matched ? matched.room_number : null,
-        room_number_2: null,
+        slot: {
+          machine_no: slot.machine_no,
+          start_time: slot.start_time,
+          end_time: slot.end_time,
+          type: matched ? 'RESERVED' : 'OPEN',
+          room_number: matched ? matched.room_number : null,
+          room_number_2: null,
+        },
+        reservation: matched,
       };
     });
   }
@@ -165,11 +226,14 @@ export class LaundryService {
     userId: number,
   ): Promise<{ message: string; reservationId: number }> {
     const machine = await this.laundryRepo.findOne({
-      select: { id: true, floor: true },
+      select: { id: true, floor: true, status: true },
       where: { id: dto.laundry_id },
     });
     if (!machine) {
       throw new NotFoundException('해당 세탁기를 찾을 수 없습니다.');
+    }
+    if (machine.status === LaundryMachineStatus.BROKEN) {
+      throw new ConflictException('고장 난 세탁기입니다.');
     }
 
     if (new Date(dto.start_time) >= new Date(dto.end_time)) {
@@ -275,6 +339,28 @@ export class LaundryService {
     }
     if (reservation.user_id !== userId) {
       throw new ForbiddenException('본인의 신청만 취소할 수 있습니다.');
+    }
+
+    await this.requestRepo.update(id, { status: ReservationStatus.CANCELED });
+
+    return { message: '세탁 신청이 취소되었습니다.' };
+  }
+
+  // DELETE /admin/laundry/requests/:id
+  // 관리자 취소: 본인 확인 없이, 대기중(PENDING)/사용중(IN_USE) 신청만 취소 가능
+  async cancelReservationByAdmin(id: number): Promise<{ message: string }> {
+    const reservation = await this.requestRepo.findOne({
+      select: { id: true, status: true },
+      where: { id },
+    });
+    if (!reservation) {
+      throw new NotFoundException('해당 세탁 신청을 찾을 수 없습니다.');
+    }
+    if (
+      reservation.status === ReservationStatus.DONE ||
+      reservation.status === ReservationStatus.CANCELED
+    ) {
+      throw new BadRequestException('이미 완료되었거나 취소된 신청입니다.');
     }
 
     await this.requestRepo.update(id, { status: ReservationStatus.CANCELED });
